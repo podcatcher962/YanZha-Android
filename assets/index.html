@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>言札 · 录音转文字</title>
+<style>
+  :root{
+    --bg:#F2F4F7; --card:#FFFFFF; --ink:#1F2329; --sub:#6B7280;
+    --line:#E3E7EE; --pri:#1565C0; --pri-d:#0D47A1; --rec:#D93025;
+    --ok:#137333; --warn:#B26A00;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:-apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+    display:flex; flex-direction:column; overflow:hidden;
+    padding-top:env(safe-area-inset-top);
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  header{
+    flex:0 0 auto; background:var(--card); border-bottom:1px solid var(--line);
+    padding:14px 18px 12px;
+  }
+  header h1{margin:0; font-size:19px; font-weight:650; letter-spacing:.5px}
+  header p{margin:3px 0 0; font-size:12px; color:var(--sub)}
+
+  main{flex:1 1 auto; display:flex; flex-direction:column; min-height:0; padding:14px 16px 0}
+
+  .stage{
+    flex:0 0 auto; background:var(--card); border:1px solid var(--line);
+    border-radius:14px; padding:18px 16px 16px; text-align:center;
+    box-shadow:0 1px 2px rgba(16,24,40,.04);
+  }
+  .status{font-size:13px; color:var(--sub); min-height:18px; line-height:18px}
+  .status.ok{color:var(--ok)}
+  .status.err{color:var(--rec)}
+  .status.warn{color:var(--warn)}
+
+  .mic{
+    width:112px; height:112px; border-radius:56px; margin:14px auto 10px;
+    border:none; display:flex; align-items:center; justify-content:center;
+    background:var(--pri); color:#fff; font-size:15px; font-weight:600;
+    box-shadow:0 6px 18px rgba(21,101,192,.28);
+    transition:background .18s, transform .12s, box-shadow .18s;
+  }
+  .mic:active{transform:scale(.96)}
+  .mic.on{background:var(--rec); box-shadow:0 6px 18px rgba(217,48,37,.30); animation:pulse 1.6s ease-in-out infinite}
+  .mic.off{background:#C3CAD6; box-shadow:none; color:#8A93A3}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(217,48,37,.34)}50%{box-shadow:0 0 0 16px rgba(217,48,37,0)}}
+
+  .clock{font-variant-numeric:tabular-nums; font-size:26px; font-weight:600; letter-spacing:1px; min-height:32px}
+  .meter{height:6px; border-radius:3px; background:#EBEEF3; overflow:hidden; margin:8px 6px 2px}
+  .meter i{display:block; height:100%; width:0%; border-radius:3px; background:var(--pri); transition:width .09s linear}
+  .meter.on i{background:var(--rec)}
+  .hint{margin-top:10px; font-size:12px; color:var(--sub); line-height:1.6}
+
+  .filelink{
+    margin-top:11px; padding:7px 14px; border:1px solid #D6E2F0; border-radius:9px;
+    background:#F7FAFE; color:var(--pri); font-size:13.5px; font-weight:600;
+    font-family:inherit;
+  }
+  .filelink:active:not(:disabled){background:#EDF4FD}
+  .filelink:disabled{color:#A8B0BD; border-color:var(--line); background:#FAFBFC}
+
+  .outwrap{flex:1 1 auto; display:flex; flex-direction:column; min-height:0; margin-top:12px}
+  .outbar{flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; padding:0 2px 6px}
+  .outbar span{font-size:12px; color:var(--sub)}
+  textarea{
+    flex:1 1 auto; width:100%; min-height:88px; resize:none;
+    border:1px solid var(--line); border-radius:12px; padding:12px 13px;
+    font-size:15px; line-height:1.72; color:var(--ink); background:var(--card);
+    outline:none; font-family:inherit;
+  }
+  textarea:focus{border-color:#B9CDE8}
+  textarea::placeholder{color:#A8B0BD}
+
+  footer{
+    flex:0 0 auto; display:flex; gap:10px; padding:12px 16px calc(12px + env(safe-area-inset-bottom));
+  }
+  footer button{
+    flex:1 1 0; height:46px; border-radius:11px; border:1px solid var(--line);
+    background:var(--card); color:var(--ink); font-size:15px; font-weight:550;
+    font-family:inherit;
+  }
+  footer button.pri{background:var(--pri); border-color:var(--pri); color:#fff}
+  footer button:disabled{opacity:.45}
+  footer button:active:not(:disabled){transform:scale(.985)}
+
+  .hdrow{display:flex; align-items:center; justify-content:space-between; gap:12px}
+  .aboutbtn{
+    flex:0 0 auto; padding:6px 13px; border:1px solid var(--line); border-radius:999px;
+    background:#fff; color:var(--sub); font-size:12.5px; font-family:inherit;
+  }
+  .aboutbtn:active{background:#F4F7FB}
+
+  .mic.cancel{background:#8A94A6; box-shadow:0 6px 18px rgba(107,114,128,.22); font-size:15px}
+  .mic.cancel:active{transform:scale(.96)}
+
+  .sheet{position:fixed; inset:0; z-index:50; background:rgba(16,24,40,.38); display:none; align-items:flex-end}
+  .sheet.show{display:flex}
+  .sheet .panel{
+    width:100%; max-height:89%; background:var(--card); border-radius:16px 16px 0 0;
+    display:flex; flex-direction:column; overflow:hidden;
+    padding-bottom:env(safe-area-inset-bottom); animation:up .2s ease-out;
+  }
+  @keyframes up{from{transform:translateY(16px); opacity:.5}to{transform:none; opacity:1}}
+  .phead{
+    flex:0 0 auto; display:flex; align-items:center; justify-content:space-between;
+    padding:14px 16px 11px; border-bottom:1px solid var(--line);
+  }
+  .phead b{font-size:15.5px; font-weight:650}
+  .phead button{border:none; background:transparent; color:var(--pri); font-size:14.5px; font-family:inherit; padding:4px 2px}
+  .pbody{flex:1 1 auto; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:14px 18px 22px}
+  .pbody h3{margin:17px 0 6px; font-size:13.5px; color:var(--pri); font-weight:650}
+  .pbody h3:first-child{margin-top:0}
+  .pbody p, .pbody li{font-size:13px; line-height:1.76; color:#3B4250; margin:0 0 5px}
+  .pbody ul, .pbody ol{margin:3px 0 6px; padding-left:19px}
+  .pbody .kv{font-size:12.5px; color:var(--sub); line-height:1.7}
+  .cred{border:1px solid var(--line); border-radius:10px; padding:9px 12px; margin:0 0 8px; background:#FAFBFD}
+  .cred b{display:block; font-size:13px; color:var(--ink); font-weight:600}
+  .cred span{display:block; font-size:12px; color:var(--sub); line-height:1.65; margin-top:2px}
+  .sign{margin-top:20px; padding-top:12px; border-top:1px solid var(--line); font-size:12px; color:var(--sub); text-align:center; line-height:1.9}
+
+  .toast{
+    position:fixed; left:50%; bottom:100px; transform:translateX(-50%);
+    max-width:84%; background:rgba(31,35,41,.93); color:#fff; text-align:center;
+    font-size:13px; line-height:1.55; padding:10px 16px; border-radius:10px;
+    z-index:90; transition:opacity .45s; box-shadow:0 6px 20px rgba(16,24,40,.22);
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="hdrow">
+    <div>
+      <h1>言札</h1>
+      <p>录音转文字 · 全程离线，不联网不上传</p>
+    </div>
+    <button class="aboutbtn" id="btnAbout">关于</button>
+  </div>
+</header>
+
+<main>
+  <section class="stage">
+    <div class="status" id="status">正在加载识别引擎…</div>
+    <button class="mic off" id="mic" disabled>加载中</button>
+    <div class="clock" id="clock">00:00</div>
+    <div class="meter" id="meter"><i></i></div>
+    <div class="hint" id="hint">说话时点一下开始，说完再点一下</div>
+    <button class="filelink" id="btnFile" disabled>打开音频文件转写</button>
+  </section>
+
+  <div class="outwrap">
+    <div class="outbar">
+      <span id="meta">识别结果</span>
+      <span id="count">0 字</span>
+    </div>
+    <textarea id="out" placeholder="识别出的文字会出现在这里，可以直接修改、复制。" spellcheck="false"></textarea>
+  </div>
+</main>
+
+<footer>
+  <button id="btnClear">清空</button>
+  <button id="btnSave" disabled>存成文件</button>
+  <button class="pri" id="btnCopy" disabled>复制文字</button>
+</footer>
+
+<div class="sheet" id="sheet">
+  <div class="panel">
+    <div class="phead">
+      <b>关于言札</b>
+      <button id="btnClose">关闭</button>
+    </div>
+    <div class="pbody">
+      <p class="kv" id="verLine">版本 0.6.0 · 安卓版</p>
+
+      <h3>这是什么</h3>
+      <p>言札把说话和手机里的音视频文件转成文字。识别全部在手机本地完成，不用账号，不联网，不经过任何服务器。</p>
+
+      <h3>怎么用</h3>
+      <ol>
+        <li><b>当面说话</b>：点中间大圆开始录，说完再点一下。</li>
+        <li><b>转手机里的文件</b>：点「打开音频文件转写」，支持 mp3、m4a、wav、amr、flac、ogg，视频文件也能抽出音轨来转。</li>
+        <li><b>从别的应用送进来</b>：在文件管理、微信、QQ 里长按音频，选「分享」或「打开方式」→ 言札。</li>
+        <li>结果可以直接改、复制，或存成 txt。转写较长的内容会自动往「下载/言札」存一份。</li>
+        <li>转写中随时可以点「取消」，已经转出来的部分会保留。</li>
+      </ol>
+
+      <h3>隐私</h3>
+      <ul>
+        <li>本应用<b>没有申请联网权限</b>，从系统层面就无法访问网络，录音和文字不会离开手机。</li>
+        <li>不收集任何信息，不需要登录，不内置统计或广告。</li>
+        <li>录音只存在内存里，转完即弃，退出应用就没了。</li>
+        <li>转写结果只写在你手机本地的「下载/言札」目录，不上传。</li>
+      </ul>
+
+      <h3>免责声明</h3>
+      <p>1. 本软件免费提供，按「现状」提供，不对识别结果的准确性、完整性作任何承诺。</p>
+      <p>2. 识别结果由机器生成，可能出现错字、漏字、多字、断句与标点偏差，仅供参考，<b>不能作为法律、医疗、财务、合同等专业用途的依据</b>。</p>
+      <p>3. 录音前请确认已获得在场人员的同意，并遵守所在地法律法规。因未经许可录音产生的一切后果由使用者自负。</p>
+      <p>4. 因使用或无法使用本软件造成的任何直接或间接损失，作者不承担责任。</p>
+      <p>5. 软件可能随时更新或停止维护，不另行通知。</p>
+
+      <h3>开源组件与署名</h3>
+      <p class="kv">言札自身的界面与录音、解码、转写流程由作者编写。语音识别依赖以下开源项目，在此保留其署名与许可：</p>
+
+      <div class="cred">
+        <b>sherpa-onnx</b>
+        <span>k2-fsa 社区 · Apache License 2.0<br>提供安卓端的离线语音识别推理运行时。</span>
+      </div>
+      <div class="cred">
+        <b>Paraformer 语音识别模型<br>sherpa-onnx-paraformer-zh-small-2024-03-09</b>
+        <span>阿里巴巴通义实验室 FunASR 项目 · FunASR Model License v1.1<br>中英混说的离线声学模型，由 sherpa-onnx 转换为 ONNX 格式。</span>
+      </div>
+      <div class="cred">
+        <b>CT-Transformer 中文标点模型<br>punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8</b>
+        <span>阿里巴巴通义实验室 iic（ModelScope） · Apache License 2.0<br>为识别结果补加标点。</span>
+      </div>
+      <div class="cred">
+        <b>Kotlin 标准库</b>
+        <span>JetBrains · Apache License 2.0</span>
+      </div>
+      <div class="cred">
+        <b>Android 系统组件</b>
+        <span>Android Open Source Project · Apache License 2.0<br>WebView 界面容器、MediaCodec 音频解码、MediaExtractor 音轨提取。</span>
+      </div>
+
+      <p class="kv">上述组件均按其原始许可使用，本项目未修改其源代码。</p>
+      <p class="kv">sherpa-onnx、Kotlin 标准库与 Android 系统组件使用 Apache License 2.0。Paraformer 模型使用 FunASR Model License v1.1，该许可要求注明出处与作者信息并保留模型名称，本页已照此列明来源与完整模型名。</p>
+      <p class="kv">两份许可全文随安装包一同提供（assets/licenses/），也随源码仓库的 licenses/ 目录发布。</p>
+
+      <h3>版本</h3>
+      <p class="kv" id="verLine2">0.6.1</p>
+
+      <div class="sign">
+        言札 · 离线录音转文字<br>
+        © 2026 永远的兰兰<br>
+        免费软件，请勿转售
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var st = $('status'), mic = $('mic'), clock = $('clock'),
+      meter = $('meter'), hint = $('hint'), out = $('out'),
+      meta = $('meta'), count = $('count'), btnCopy = $('btnCopy'),
+      btnClear = $('btnClear'), btnFile = $('btnFile'), btnSave = $('btnSave'),
+      sheet = $('sheet'), btnAbout = $('btnAbout'), btnClose = $('btnClose'),
+      verLine = $('verLine'), verLine2 = $('verLine2');
+
+  var ready = false, busy = false, recording = false, ticking = null;
+  // fileJob：正在转写文件（此时大圆按钮变成「取消」）
+  var fileJob = false, canceling = false;
+  var micMode = 'off';
+
+  function setStatus(text, cls) {
+    st.textContent = text;
+    st.className = 'status' + (cls ? ' ' + cls : '');
+  }
+  /** 浮在最上面的短提示：转写中状态行每两段就被进度覆盖，光靠状态行看不见 */
+  function toast(msg) {
+    var d = document.createElement('div');
+    d.className = 'toast';
+    d.textContent = msg;
+    document.body.appendChild(d);
+    setTimeout(function () { d.style.opacity = '0'; }, 2000);
+    setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 2600);
+  }
+  function fmtDur(s) {
+    s = Math.round(s || 0);
+    if (s < 60) return s + ' 秒';
+    var m = Math.floor(s / 60), r = s % 60;
+    return m + ' 分' + (r ? r + ' 秒' : '');
+  }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function setClock(sec) {
+    clock.textContent = two(Math.floor(sec / 60)) + ':' + two(sec % 60);
+  }
+  function setMic(mode) {
+    // mode: 'off' | 'ready' | 'on' | 'busy' | 'cancel'
+    micMode = mode;
+    mic.className = 'mic';
+    if (mode === 'on') {
+      mic.className = 'mic on'; mic.disabled = false; mic.textContent = '停止';
+      hint.textContent = '正在录音，说完点一下停止';
+    } else if (mode === 'ready') {
+      mic.className = 'mic'; mic.disabled = false; mic.textContent = '开始';
+      hint.textContent = '说话时点一下开始，说完再点一下';
+    } else if (mode === 'cancel') {
+      mic.className = 'mic cancel'; mic.disabled = false; mic.textContent = '取消';
+      hint.textContent = '转写中，点这里可以停下；已经转出来的部分会保留';
+    } else if (mode === 'busy') {
+      mic.className = 'mic off'; mic.disabled = true; mic.textContent = '识别中';
+      hint.textContent = '正在转成文字，请稍等';
+    } else {
+      mic.className = 'mic off'; mic.disabled = true; mic.textContent = '加载中';
+    }
+  }
+  function updateCount() {
+    var n = out.value.replace(/\s/g, '').length;
+    count.textContent = n + ' 字';
+    btnCopy.disabled = !n;
+    btnSave.disabled = !n;
+  }
+
+  window.__native_ = {
+    onEngine: function (d) {
+      if (d && d.ok) {
+        ready = true;
+        setStatus('引擎就绪 · ' + (d.ms / 1000).toFixed(1) + ' 秒'
+          + (d.punct === false ? '（标点未加载）' : ''), 'ok');
+        if (!recording && !busy) setMic('ready');
+        btnFile.disabled = false;
+      } else {
+        ready = false;
+        setStatus('引擎加载失败：' + ((d && d.err) || '未知原因'), 'err');
+        setMic('off');
+        btnFile.disabled = true;
+        hint.textContent = '可以试试重启应用；如果一直失败，把这句话发给作者';
+      }
+    },
+    onFile: function (d) {
+      if (!d) return;
+      fileJob = true;
+      canceling = false;
+      // onBusy 可能比 onFile 先到（此时按钮还是「识别中」），这里补一次
+      if (busy) setMic('cancel');
+      if (d.stage === 'open') {
+        setStatus('正在读取 ' + (d.name || '文件') + '…', 'warn');
+        setClock(0);
+      } else {
+        var s = d.sec || 0;
+        setStatus(s ? ('音频 ' + fmtDur(s) + '，开始转写…') : '开始转写…', 'warn');
+        if (s) meta.textContent = '音频 ' + s + ' 秒';
+      }
+      meter.firstChild.style.width = '2%';
+    },
+    onFileProgress: function (d) {
+      var done = (d && d.done) || 0;
+      var total = (d && d.total) || 0;
+      var pct = total > 0 ? Math.min(99, Math.round(done * 100 / total)) : 0;
+      meter.firstChild.style.width = Math.max(2, pct) + '%';
+      setStatus(total > 0
+        ? ('转写中 ' + pct + '% · 已 ' + fmtDur(done))
+        : ('转写中 · 已 ' + fmtDur(done)), 'warn');
+    },
+    onPartial: function (d) {
+      var t = (d && d.text) || '';
+      if (!t) return;
+      out.value += t;          // 先边转边出，最后一步整体换成带标点的版本
+      updateCount();
+      out.scrollTop = out.scrollHeight;
+    },
+    onError: function (msg) {
+      msg = String(msg);
+      setStatus(msg, 'err');
+      toast(msg);
+      // 转写中出错（比如又从微信分享了一个文件进来）不能把「取消」按钮改回「开始」
+      if (!recording && !fileJob) setMic(ready ? 'ready' : 'off');
+    },
+    onPerm: function (v) {
+      if (String(v) === '1') {
+        if (ready) setMic('ready');
+      } else {
+        setStatus('没有麦克风权限，无法录音', 'err');
+      }
+    },
+    onLevel: function (v) {
+      meter.firstChild.style.width = Math.max(2, Math.min(100, v)) + '%';
+    },
+    onTick: function (s) { setClock(s); },
+    onBusy: function (b) {
+      busy = String(b) === '1';
+      btnFile.disabled = busy || !ready;
+      if (busy) {
+        if (fileJob) {
+          setMic(canceling ? 'busy' : 'cancel');
+          if (!canceling) setStatus('正在转写…', 'warn');
+        } else {
+          setMic('busy');
+          setStatus('正在识别…', 'warn');
+        }
+      } else {
+        fileJob = false;
+        canceling = false;
+        // 结果回调里已经把按钮恢复成「开始」并写了提示文字，这里不要重复覆盖
+        if (ready && micMode !== 'ready') setMic('ready');
+      }
+    },
+    onCancel: function () {
+      canceling = true;
+      setMic('busy');
+      setStatus('正在取消…', 'warn');
+    },
+    onResult: function (d) {
+      var t = (d && d.text) || '';
+      var cost = d && d.ms ? (d.ms / 1000).toFixed(1) : '?';
+      var audio = (d && d.audio) || 0;
+      var canceled = !!(d && d.canceled);
+      if (canceled) {
+        canceling = false;
+        fileJob = false;
+        if (t) out.value = t;                // 覆盖掉过程中追加的临时文本
+        meta.textContent = t ? ('已转 ' + audio + ' 秒，结果保留') : '已取消';
+        setStatus(t ? '已取消，前面转出来的部分保留着' : '已取消，还没转出内容', 'warn');
+        if (ready) setMic('ready');
+        if (d && d.saved) hint.textContent = '已自动存一份到「下载/言札/」，换手机或重装都不丢';
+        updateCount();
+        out.scrollTop = out.scrollHeight;
+        meter.firstChild.style.width = '0%';
+        return;
+      }
+      if (d && d.quiet) {
+        meta.textContent = '音频 ' + audio + ' 秒 · 没听到声音';
+        setStatus(d.final ? '这个文件里没听出声音' : '没听到声音，靠近一点再说一次', 'warn');
+        meter.firstChild.style.width = '0%';
+        return;
+      }
+      if (d && d.final) {
+        out.value = t;                       // 文件结果：覆盖过程中追加的临时文本
+      } else if (t) {
+        out.value = out.value ? (out.value.replace(/\s+$/, '') + '\n' + t) : t;
+      }
+      meta.textContent = t
+        ? ('音频 ' + audio + ' 秒 → 用时 ' + cost + ' 秒')
+        : '这段没听出内容';
+      if (!t) setStatus('没识别出文字，可能是环境太吵', 'warn');
+      else setStatus('识别完成 · ' + cost + ' 秒', 'ok');
+      if (ready) setMic('ready');
+      if (d && d.saved) hint.textContent = '已自动存一份到「下载/言札/」，换手机或重装都不丢';
+      updateCount();
+      out.scrollTop = out.scrollHeight;
+      meter.firstChild.style.width = '0%';
+    },
+    onSaved: function () {
+      btnSave.textContent = '已保存';
+      setTimeout(function () { btnSave.textContent = '存成文件'; }, 1600);
+    }
+  };
+
+  mic.onclick = function () {
+    if (!ready) return;
+    if (fileJob) {                       // 转写文件途中：这个按钮是「取消」
+      if (canceling) return;
+      canceling = true;
+      mic.disabled = true;
+      mic.textContent = '取消中…';
+      setStatus('正在取消…', 'warn');
+      try {
+        if (window.Native) window.Native.abortImport();
+      } catch (e) { /* 桥不在就等它自己跑完 */ }
+      return;
+    }
+    if (!recording) {
+      var ok = window.Native && window.Native.startRecord();
+      if (ok) {
+        recording = true;
+        setMic('on');
+        meter.classList.add('on');
+        setStatus('正在录音…', 'warn');
+        setClock(0);
+        var sec = 0;
+        ticking = setInterval(function () { sec++; setClock(sec); }, 1000);
+      }
+    } else {
+      stopIt();
+    }
+  };
+
+  function stopIt() {
+    recording = false;
+    clearInterval(ticking);
+    ticking = null;
+    meter.classList.remove('on');
+    setMic('busy');
+    if (window.Native) window.Native.stopRecord();
+  }
+
+  btnCopy.onclick = function () {
+    var t = out.value;
+    if (!t) return;
+    var ok = false;
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = t;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) { ok = false; }
+    btnCopy.textContent = ok ? '已复制' : '请长按文字手动复制';
+    setTimeout(function () { btnCopy.textContent = '复制文字'; }, 1400);
+  };
+
+  var clearArm = 0;
+  btnClear.onclick = function () {
+    if (busy) return;
+    var n = out.value.replace(/\s/g, '').length;
+    // 转一小时的播客是一万多字，误触清空很痛，超过 200 字要再点一次确认
+    if (n > 200 && Date.now() - clearArm > 3000) {
+      clearArm = Date.now();
+      btnClear.textContent = '再点确认';
+      setTimeout(function () { btnClear.textContent = '清空'; }, 3000);
+      return;
+    }
+    out.value = '';
+    meta.textContent = '识别结果';
+    btnClear.textContent = '清空';
+    updateCount();
+  };
+
+  btnSave.onclick = function () {
+    var t = out.value;
+    if (!t) return;
+    if (window.Native) window.Native.saveText(t);
+  };
+
+  btnFile.onclick = function () {
+    if (!ready || busy || recording) return;
+    if (window.Native) window.Native.pickFile();
+  };
+
+  out.addEventListener('input', updateCount);
+  updateCount();
+  setMic('off');
+
+  // ---------------- 关于 ----------------
+  try {
+    var ver = window.Native ? window.Native.version() : '';
+    if (ver) {
+      verLine.textContent = '版本 ' + ver + ' · 安卓版';
+      verLine2.textContent = ver;
+    }
+  } catch (e) { /* 拿不到就用页面上写死的版本号 */ }
+
+  function openSheet() {
+    sheet.className = 'sheet show';
+    // 让物理返回键先关掉这一层，而不是直接退出应用
+    try { history.pushState({ sheet: 1 }, ''); } catch (e) {}
+  }
+  function closeSheet(fromPop) {
+    sheet.className = 'sheet';
+    if (!fromPop) {
+      try { if (history.state && history.state.sheet) history.back(); } catch (e) {}
+    }
+  }
+  btnAbout.onclick = openSheet;
+  btnClose.onclick = function () { closeSheet(false); };
+  sheet.onclick = function (e) { if (e.target === sheet) closeSheet(false); };
+  window.addEventListener('popstate', function () {
+    if (sheet.className.indexOf('show') >= 0) closeSheet(true);
+  });
+
+  // 引擎状态兜底轮询：万一回调发生在页面绑定之前
+  var tries = 0;
+  var t = setInterval(function () {
+    tries++;
+    if (ready || tries > 100) { clearInterval(t); return; }
+    try {
+      var s = window.Native && window.Native.state();
+      if (s === 'ready') {
+        clearInterval(t);
+        ready = true;
+        setStatus('引擎就绪', 'ok');
+        setMic('ready');
+        btnFile.disabled = false;
+      } else if (s && s.indexOf('error:') === 0) {
+        clearInterval(t);
+        setStatus('引擎加载失败：' + s.slice(6), 'err');
+        setMic('off');
+      }
+    } catch (e) { /* 桥还没挂上，下轮再试 */ }
+  }, 300);
+})();
+</script>
+</body>
+</html>

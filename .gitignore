@@ -1,0 +1,21 @@
+# 构建产物
+build/
+dist/
+
+# 模型与预编译库不进仓库（合计 160 MB 以上，下载方法见 README「自己打包」）
+models/
+vendor/
+assets/models/
+*.onnx
+*.tar.bz2
+*.jar
+
+# 签名密钥绝不入库
+*.keystore
+*.jks
+
+# 临时文件
+_tmp*
+*.log
+__pycache__/
+*.pyc
