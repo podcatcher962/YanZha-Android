@@ -179,7 +179,7 @@
 <header>
   <div class="hdrow">
     <div>
-      <h1>言札</h1>
+      <h1 id="appTitle">言札</h1>
       <p>录音转文字 · 全程离线，不联网不上传</p>
     </div>
     <div class="hdbtns">
@@ -230,7 +230,7 @@
       <button id="btnClose">关闭</button>
     </div>
     <div class="pbody">
-      <p class="kv" id="verLine">版本 0.6.3 · 安卓版</p>
+      <p class="kv" id="verLine">版本 0.6.4 · 安卓版</p>
 
       <h3>这是什么</h3>
       <p>言札把说话和手机里的音视频文件转成文字。识别全部在手机本地完成，不用账号，不联网，不经过任何服务器。</p>
@@ -269,7 +269,7 @@
         <span>k2-fsa 社区 · Apache License 2.0<br>提供安卓端的离线语音识别推理运行时。</span>
       </div>
       <div class="cred">
-        <b>Paraformer 语音识别模型<br>sherpa-onnx-paraformer-zh-small-2024-03-09</b>
+        <b id="asrModelName">Paraformer 语音识别模型<br>sherpa-onnx-paraformer-zh-small-2024-03-09</b>
         <span>阿里巴巴通义实验室 FunASR 项目 · FunASR Model License v1.1<br>中英混说的离线声学模型，由 sherpa-onnx 转换为 ONNX 格式。</span>
       </div>
       <div class="cred">
@@ -286,11 +286,11 @@
       </div>
 
       <p class="kv">上述组件均按其原始许可使用，本项目未修改其源代码。</p>
-      <p class="kv">sherpa-onnx、Kotlin 标准库与 Android 系统组件使用 Apache License 2.0。Paraformer 模型使用 FunASR Model License v1.1，该许可要求注明出处与作者信息并保留模型名称，本页已照此列明来源与完整模型名。</p>
+      <p class="kv">sherpa-onnx、Kotlin 标准库与 Android 系统组件使用 Apache License 2.0。识别模型（标准版 Paraformer / 增强版 SenseVoice）使用 FunASR Model License v1.1，该许可要求注明出处与作者信息并保留模型名称，本页已照此列明来源与完整模型名。</p>
       <p class="kv">两份许可全文随安装包一同提供（assets/licenses/），也随源码仓库的 licenses/ 目录发布。</p>
 
       <h3>版本</h3>
-      <p class="kv" id="verLine2">0.6.3</p>
+      <p class="kv" id="verLine2">0.6.4</p>
 
       <div class="sign">
         言札 · 离线录音转文字<br>
@@ -390,6 +390,16 @@
     onEngine: function (d) {
       if (d && d.ok) {
         ready = true;
+        if (d.pro) {
+          // 增强版：标题、版本行与模型署名都换成实际在跑的那个
+          var at = document.getElementById('appTitle');
+          if (at) at.textContent = '言札 增强版';
+          verLine.textContent = verLine.textContent.replace('安卓版', '安卓版 · 增强版');
+          verLine2.textContent = (verLine2.textContent || '') + ' · 增强版';
+          var mn = document.getElementById('asrModelName');
+          if (mn) mn.innerHTML = 'SenseVoice Small 语音识别模型<br>'
+            + 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17';
+        }
         setStatus('引擎就绪 · ' + (d.ms / 1000).toFixed(1) + ' 秒'
           + (d.punct === false ? '（标点未加载）' : ''), 'ok');
         if (!recording && !busy) setMic('ready');

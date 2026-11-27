@@ -30,6 +30,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -45,6 +46,7 @@ import com.k2fsa.sherpa.onnx.OfflinePunctuationModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizerResult;
+import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineStream;
 
 /**
@@ -84,6 +86,8 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private OfflineRecognizer recognizer;
+    /** 增强版标记：assets/models/meta.txt 写 sense_voice 就是增强版（模型自带标点） */
+    private boolean pro = false;
     /** 标点模型；加载失败不影响识别，退化为无标点原文。 */
     private OfflinePunctuation punct;
     private String loadError = "";
@@ -183,20 +187,48 @@ public class MainActivity extends Activity {
 
     // ---------------- 模型 ----------------
 
+    /** 读 assets 里的小文本文件；读不到返回空串（当成标准版）。 */
+    private String readAssetText(String name) {
+        InputStream in = null;
+        try {
+            in = getAssets().open(name);
+            byte[] buf = new byte[256];
+            int n = in.read(buf);
+            return n > 0 ? new String(buf, 0, n, "UTF-8") : "";
+        } catch (Throwable e) {
+            return "";
+        } finally {
+            if (in != null) try { in.close(); } catch (Throwable ignored) { }
+        }
+    }
+
     private void loadModelAsync() {
         new Thread(new Runnable() {
             public void run() {
                 long t0 = System.currentTimeMillis();
                 try {
-                    OfflineParaformerModelConfig pm = new OfflineParaformerModelConfig();
-                    pm.setModel("models/model.int8.onnx");
+                    // 两个安装包共用同一份代码，靠 resources 里的标注区分，避免两套源码走偏：
+                    //   models/meta.txt = "sense_voice" → 增强版（SenseVoice，自带标点，慢一些但更准）
+                    //   其它                             → 标准版（Paraformer 小模型 + 独立标点模型）
+                    pro = readAssetText("models/meta.txt").startsWith("sense_voice");
 
                     OfflineModelConfig mc = new OfflineModelConfig();
-                    mc.setParaformer(pm);
+                    if (pro) {
+                        OfflineSenseVoiceModelConfig sv = new OfflineSenseVoiceModelConfig();
+                        sv.setModel("models/model.int8.onnx");
+                        sv.setLanguage("zh");
+                        sv.setUseInverseTextNormalization(true);
+                        mc.setSenseVoice(sv);
+                        mc.setModelType("sense_voice");
+                    } else {
+                        OfflineParaformerModelConfig pm = new OfflineParaformerModelConfig();
+                        pm.setModel("models/model.int8.onnx");
+                        mc.setParaformer(pm);
+                        mc.setModelType("paraformer");
+                    }
                     mc.setTokens("models/tokens.txt");
                     mc.setNumThreads(4);
                     mc.setProvider("cpu");
-                    mc.setModelType("paraformer");
                     mc.setDebug(false);
 
                     FeatureConfig fc = new FeatureConfig();
@@ -212,7 +244,8 @@ public class MainActivity extends Activity {
                     long tAsr = System.currentTimeMillis();
 
                     // 标点模型单独加载：即使它加载失败，识别照常可用，只是结果不带标点
-                    try {
+                    // 增强版的模型自己出标点，不装这个包，也省 72 MB
+                    if (!pro) try {
                         OfflinePunctuationModelConfig pmc = new OfflinePunctuationModelConfig();
                         pmc.setCtTransformer("models/punct.int8.onnx");
                         pmc.setNumThreads(2);
@@ -228,7 +261,8 @@ public class MainActivity extends Activity {
                     final long cost = System.currentTimeMillis() - t0;
                     Log.i(TAG, "model ready in " + cost + " ms, punct=" + (punct != null));
                     emit("onEngine", "{\"ok\":true,\"ms\":" + cost
-                            + ",\"punct\":" + (punct != null) + "}");
+                            + ",\"punct\":" + (punct != null)
+                            + ",\"pro\":" + pro + "}");
                 } catch (Throwable e) {
                     loadError = e.getClass().getSimpleName() + ": " + e.getMessage();
                     Log.e(TAG, "model load failed", e);

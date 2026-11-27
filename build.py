@@ -33,15 +33,13 @@ KOTLIN_JAR = os.path.join(SHERPA, 'kotlin-stdlib.jar')
 JNI_DIR = os.path.join(AAR_DIR, 'jni')
 
 MODEL_SRC = r'D:\Workuddy\2026-11-06-16-19-16\_tools\dl\asr\sherpa-onnx-paraformer-zh-small-2024-03-09'
+PRO_MODEL_SRC = (r'D:\Workuddy\2026-11-06-16-19-16\_tools\dl\asr'
+                 r'\sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17')
 PUNCT_SRC = (r'D:\Workuddy\2026-11-06-16-19-16\_tools\dl\punct'
              r'\sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8')
 
-# (源目录, 源文件名, 打进 assets/models 后的名字)
-ASSETS_MAP = [
-    (MODEL_SRC, 'model.int8.onnx', 'model.int8.onnx'),
-    (MODEL_SRC, 'tokens.txt', 'tokens.txt'),
-    (PUNCT_SRC, 'model.int8.onnx', 'punct.int8.onnx'),
-]
+# 增强版：模型换成 SenseVoice Small（自带标点，不再打 punct 包）
+PRO = False
 
 PKG = 'com.lanlan.yanzha'
 NAME = 'YanZha'
@@ -80,18 +78,39 @@ def make_icon(path):
     return path
 
 
-def prep_assets():
-    dst = os.path.join(HERE, 'assets', 'models')
-    os.makedirs(dst, exist_ok=True)
-    for src_dir, src_name, dst_name in ASSETS_MAP:
-        s = os.path.join(src_dir, src_name)
-        d = os.path.join(dst, dst_name)
-        if not os.path.exists(s):
-            print('缺少模型文件:', s)
-            raise SystemExit(1)
-        if not os.path.exists(d) or os.path.getsize(d) != os.path.getsize(s):
-            shutil.copy2(s, d)
-            print('  拷入模型 %-18s %.1f MB' % (dst_name, os.path.getsize(d) / 1048576.0))
+def _link(src, dst):
+    """同一块盘上直接硬链接，省掉 150~230 MB 的复制时间。"""
+    if os.path.exists(dst):
+        os.remove(dst)
+    try:
+        os.link(src, dst)
+    except Exception:
+        shutil.copy2(src, dst)
+
+
+def stage_assets():
+    """把这次要打的资源拼到 build/assets 下：标准版与增强版只带自己需要的文件。"""
+    src = os.path.join(HERE, 'assets')
+    dst = os.path.join(WD, 'assets')
+    mdir = os.path.join(dst, 'models')
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    os.makedirs(mdir)
+    for f in sorted(os.listdir(src)):
+        p = os.path.join(src, f)
+        if os.path.isfile(p):
+            _link(p, os.path.join(dst, f))
+        elif os.path.isdir(p) and f != 'models':
+            shutil.copytree(p, os.path.join(dst, f))
+    msrc = PRO_MODEL_SRC if PRO else MODEL_SRC
+    _link(os.path.join(msrc, 'model.int8.onnx'), os.path.join(mdir, 'model.int8.onnx'))
+    _link(os.path.join(msrc, 'tokens.txt'), os.path.join(mdir, 'tokens.txt'))
+    if not PRO:
+        _link(os.path.join(PUNCT_SRC, 'model.int8.onnx'), os.path.join(mdir, 'punct.int8.onnx'))
+    with open(os.path.join(mdir, 'meta.txt'), 'w', encoding='utf-8') as f:
+        f.write('sense_voice\n' if PRO else 'paraformer\n')
+    for f in sorted(os.listdir(mdir)):
+        print('  %-18s %6.1f MB' % (f, os.path.getsize(os.path.join(mdir, f)) / 1048576.0))
 
 
 def build(abis):
@@ -101,13 +120,13 @@ def build(abis):
             raise SystemExit(1)
 
     print('[1/8] 准备资源与图标')
-    prep_assets()
     icon = make_icon(os.path.join(HERE, 'tpl', 'res', 'mipmap-xxxhdpi', 'ic_launcher.png'))
     print('  图标', icon)
 
     if os.path.isdir(WD):
         shutil.rmtree(WD)
     os.makedirs(WD)
+    stage_assets()
 
     print('[2/8] javac')
     cls_dir = os.path.join(WD, 'classes')
@@ -140,10 +159,17 @@ def build(abis):
 
     print('[5/8] aapt2 link')
     base = os.path.join(WD, 'base.apk')
-    assets = os.path.join(HERE, 'assets')
+    assets = os.path.join(WD, 'assets')
+    # 增强版换桌面名称，装在同一台手机上时能看出来是哪个包
+    man = os.path.join(HERE, 'tpl', 'AndroidManifest.xml')
+    if PRO:
+        txt = open(man, encoding='utf-8').read().replace(
+            'android:label="言札"', 'android:label="言札 增强版"')
+        man = os.path.join(WD, 'AndroidManifest.xml')
+        open(man, 'w', encoding='utf-8', newline='').write(txt)
     # -0: 模型与词表不压缩，native 直接 mmap，避免解压到内存
     sh([AAPT2, 'link', '-o', base,
-        '--manifest', os.path.join(HERE, 'tpl', 'AndroidManifest.xml'),
+        '--manifest', man,
         '-I', ANDROID_JAR, '-A', assets,
         '-0', 'onnx', '-0', 'txt',
         '--auto-add-overlay', reszip])
@@ -168,7 +194,9 @@ def build(abis):
 
     print('[8/8] 签名')
     os.makedirs(OUT, exist_ok=True)
-    fname = 'YanZha.apk' if abis == ['arm64-v8a'] else 'YanZha-%s.apk' % '-'.join(abis)
+    fname = 'YanZha-Pro.apk' if PRO else 'YanZha.apk'
+    if abis != ['arm64-v8a']:
+        fname = 'YanZha-%s%s.apk' % ('Pro-' if PRO else '', '-'.join(abis))
     final = os.path.join(OUT, fname)
     sh([APKSIGNER, 'sign', '--ks', KS, '--ks-pass', 'pass:' + KS_PASS,
         '--out', final, aligned])
@@ -184,4 +212,7 @@ if __name__ == '__main__':
     abis = ['arm64-v8a']
     if '--abi' in sys.argv:
         abis = sys.argv[sys.argv.index('--abi') + 1].split(',')
+    if '--variant' in sys.argv:
+        PRO = sys.argv[sys.argv.index('--variant') + 1] == 'pro'
+        print('变体：%s' % ('增强版 SenseVoice' if PRO else '标准版 Paraformer'))
     build(abis)
