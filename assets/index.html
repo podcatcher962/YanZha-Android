@@ -89,11 +89,55 @@
   footer button:active:not(:disabled){transform:scale(.985)}
 
   .hdrow{display:flex; align-items:center; justify-content:space-between; gap:12px}
+  .hdbtns{display:flex; align-items:center; gap:8px; flex:0 0 auto}
   .aboutbtn{
     flex:0 0 auto; padding:6px 13px; border:1px solid var(--line); border-radius:999px;
     background:#fff; color:var(--sub); font-size:12.5px; font-family:inherit;
   }
   .aboutbtn:active{background:#F4F7FB}
+
+  /* 「保留录音」开关：默认关，开了才把这次录音也留成 wav */
+  .optrow{display:flex; justify-content:center; margin-top:11px}
+  .opt{
+    display:inline-flex; align-items:center; gap:8px; max-width:100%;
+    font-size:12.5px; color:var(--sub); line-height:1.45;
+  }
+  .opt input{
+    -webkit-appearance:none; appearance:none; width:34px; height:20px; margin:0;
+    border-radius:10px; background:#CBD3DF; position:relative; flex:0 0 auto;
+    transition:background .18s;
+  }
+  .opt input::after{
+    content:''; position:absolute; top:2px; left:2px; width:16px; height:16px;
+    border-radius:8px; background:#fff; transition:transform .18s;
+    box-shadow:0 1px 2px rgba(16,24,40,.22);
+  }
+  .opt input:checked{background:var(--pri)}
+  .opt input:checked::after{transform:translateX(14px)}
+  .opt.on{color:var(--pri); font-weight:600}
+
+  .obar-right{display:flex; align-items:center; gap:10px}
+  .dropbtn{
+    display:none; border:none; background:transparent; color:var(--rec);
+    font-size:12px; font-family:inherit; padding:2px 3px;
+  }
+  .dropbtn.show{display:inline}
+
+  .sitem{display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line)}
+  .sitem .sinfo{flex:1 1 auto; min-width:0}
+  .sitem .sname{font-size:13.5px; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .sitem .smeta{font-size:11.5px; color:var(--sub); margin-top:2px}
+  .sitem .sdel{
+    flex:0 0 auto; border:1px solid #E7D3D1; background:#FDF7F6; color:var(--rec);
+    border-radius:8px; padding:6px 11px; font-size:12.5px; font-family:inherit;
+  }
+  .empty{font-size:13px; color:var(--sub); text-align:center; padding:36px 0; line-height:1.8}
+  .savedfoot{margin-top:18px}
+  .savedfoot button{
+    width:100%; height:44px; border-radius:10px; border:1px solid #E7D3D1;
+    background:#FDF7F6; color:var(--rec); font-size:14.5px; font-family:inherit;
+  }
+  .savedfoot button:disabled{opacity:.42}
 
   .mic.cancel{background:#8A94A6; box-shadow:0 6px 18px rgba(107,114,128,.22); font-size:15px}
   .mic.cancel:active{transform:scale(.96)}
@@ -138,7 +182,10 @@
       <h1>言札</h1>
       <p>录音转文字 · 全程离线，不联网不上传</p>
     </div>
-    <button class="aboutbtn" id="btnAbout">关于</button>
+    <div class="hdbtns">
+      <button class="aboutbtn" id="btnSaved">已存</button>
+      <button class="aboutbtn" id="btnAbout">关于</button>
+    </div>
   </div>
 </header>
 
@@ -149,13 +196,22 @@
     <div class="clock" id="clock">00:00</div>
     <div class="meter" id="meter"><i></i></div>
     <div class="hint" id="hint">说话时点一下开始，说完再点一下</div>
+    <div class="optrow">
+      <label class="opt" id="optWavWrap">
+        <input type="checkbox" id="optWav">
+        <span>同时保留录音（wav，10 分钟约 19 MB）</span>
+      </label>
+    </div>
     <button class="filelink" id="btnFile" disabled>打开音频文件转写</button>
   </section>
 
   <div class="outwrap">
     <div class="outbar">
       <span id="meta">识别结果</span>
-      <span id="count">0 字</span>
+      <span class="obar-right">
+        <button class="dropbtn" id="btnDrop">删掉存的文件</button>
+        <span id="count">0 字</span>
+      </span>
     </div>
     <textarea id="out" placeholder="识别出的文字会出现在这里，可以直接修改、复制。" spellcheck="false"></textarea>
   </div>
@@ -174,7 +230,7 @@
       <button id="btnClose">关闭</button>
     </div>
     <div class="pbody">
-      <p class="kv" id="verLine">版本 0.6.0 · 安卓版</p>
+      <p class="kv" id="verLine">版本 0.6.3 · 安卓版</p>
 
       <h3>这是什么</h3>
       <p>言札把说话和手机里的音视频文件转成文字。识别全部在手机本地完成，不用账号，不联网，不经过任何服务器。</p>
@@ -184,7 +240,9 @@
         <li><b>当面说话</b>：点中间大圆开始录，说完再点一下。</li>
         <li><b>转手机里的文件</b>：点「打开音频文件转写」，支持 mp3、m4a、wav、amr、flac、ogg，视频文件也能抽出音轨来转。</li>
         <li><b>从别的应用送进来</b>：在文件管理、微信、QQ 里长按音频，选「分享」或「打开方式」→ 言札。</li>
-        <li>结果可以直接改、复制，或存成 txt。转写较长的内容会自动往「下载/言札」存一份。</li>
+        <li>结果可以直接改、复制，或存成 txt。转写超过 100 字会自动往「下载/言札」存一份。</li>
+        <li><b>要留音频</b>：勾上中间那个「同时保留录音」，这一次的录音会存成 wav 到「下载/言札/录音」。</li>
+        <li><b>想清理</b>：点右上角「已存」，能看到存下来的文字和录音，逐个删或一键清空。</li>
         <li>转写中随时可以点「取消」，已经转出来的部分会保留。</li>
       </ol>
 
@@ -192,8 +250,8 @@
       <ul>
         <li>本应用<b>没有申请联网权限</b>，从系统层面就无法访问网络，录音和文字不会离开手机。</li>
         <li>不收集任何信息，不需要登录，不内置统计或广告。</li>
-        <li>录音只存在内存里，转完即弃，退出应用就没了。</li>
-        <li>转写结果只写在你手机本地的「下载/言札」目录，不上传。</li>
+        <li>录音默认只在内存里处理，转完即弃；只有你主动勾上「同时保留录音」，才会在「下载/言札/录音」留一份 wav。</li>
+        <li>转写结果只写在你手机本地的「下载/言札」目录，不上传；随时可以在「已存」里删掉，也可以到文件管理器直接删。</li>
       </ul>
 
       <h3>免责声明</h3>
@@ -232,12 +290,28 @@
       <p class="kv">两份许可全文随安装包一同提供（assets/licenses/），也随源码仓库的 licenses/ 目录发布。</p>
 
       <h3>版本</h3>
-      <p class="kv" id="verLine2">0.6.1</p>
+      <p class="kv" id="verLine2">0.6.3</p>
 
       <div class="sign">
         言札 · 离线录音转文字<br>
         © 2026 永远的兰兰<br>
         免费软件，请勿转售
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetSaved">
+  <div class="panel">
+    <div class="phead">
+      <b>已存内容</b>
+      <button id="btnSavedClose">关闭</button>
+    </div>
+    <div class="pbody">
+      <p class="kv">这些文件都在手机的「下载 / 言札」里。删掉只是不再留档，不影响已经转好、正在看的文字。</p>
+      <div id="savedList"></div>
+      <div class="savedfoot">
+        <button id="btnAllDel" disabled>全部清空</button>
       </div>
     </div>
   </div>
@@ -251,7 +325,11 @@
       meta = $('meta'), count = $('count'), btnCopy = $('btnCopy'),
       btnClear = $('btnClear'), btnFile = $('btnFile'), btnSave = $('btnSave'),
       sheet = $('sheet'), btnAbout = $('btnAbout'), btnClose = $('btnClose'),
-      verLine = $('verLine'), verLine2 = $('verLine2');
+      verLine = $('verLine'), verLine2 = $('verLine2'),
+      optWav = $('optWav'), optWavWrap = $('optWavWrap'),
+      btnSaved = $('btnSaved'), sheetSaved = $('sheetSaved'),
+      btnSavedClose = $('btnSavedClose'), savedList = $('savedList'),
+      btnAllDel = $('btnAllDel'), btnDrop = $('btnDrop');
 
   var ready = false, busy = false, recording = false, ticking = null;
   // fileJob：正在转写文件（此时大圆按钮变成「取消」）
@@ -402,6 +480,10 @@
       var cost = d && d.ms ? (d.ms / 1000).toFixed(1) : '?';
       var audio = (d && d.audio) || 0;
       var canceled = !!(d && d.canceled);
+      // 这次落了文件就把「删掉存的文件」露出来，用户不必去翻文件管理器
+      if (d && (d.saved || d.wav)) {
+        btnDrop.className = 'dropbtn show';
+      }
       if (canceled) {
         canceling = false;
         fileJob = false;
@@ -409,7 +491,14 @@
         meta.textContent = t ? ('已转 ' + audio + ' 秒，结果保留') : '已取消';
         setStatus(t ? '已取消，前面转出来的部分保留着' : '已取消，还没转出内容', 'warn');
         if (ready) setMic('ready');
-        if (d && d.saved) hint.textContent = '已自动存一份到「下载/言札/」，换手机或重装都不丢';
+        if (d && (d.saved || d.wav)) {
+          var kept = [];
+          if (d.saved) kept.push('文字');
+          if (d.wav) kept.push('录音');
+          var where = (d.saved && d.wav) ? '「下载/言札/」和「下载/言札/录音/」'
+            : (d.wav ? '「下载/言札/录音/」' : '「下载/言札/」');
+          hint.textContent = '已存' + kept.join('和') + '到' + where + '，点上面的「删掉存的文件」可以马上清掉';
+        }
         updateCount();
         out.scrollTop = out.scrollHeight;
         meter.firstChild.style.width = '0%';
@@ -432,7 +521,14 @@
       if (!t) setStatus('没识别出文字，可能是环境太吵', 'warn');
       else setStatus('识别完成 · ' + cost + ' 秒', 'ok');
       if (ready) setMic('ready');
-      if (d && d.saved) hint.textContent = '已自动存一份到「下载/言札/」，换手机或重装都不丢';
+      if (d && (d.saved || d.wav)) {
+        var kept = [];
+        if (d.saved) kept.push('文字');
+        if (d.wav) kept.push('录音');
+        var where = (d.saved && d.wav) ? '「下载/言札/」和「下载/言札/录音/」'
+          : (d.wav ? '「下载/言札/录音/」' : '「下载/言札/」');
+        hint.textContent = '已存' + kept.join('和') + '到' + where + '，点上面的「删掉存的文件」可以马上清掉';
+      }
       updateCount();
       out.scrollTop = out.scrollHeight;
       meter.firstChild.style.width = '0%';
@@ -540,23 +636,167 @@
     }
   } catch (e) { /* 拿不到就用页面上写死的版本号 */ }
 
-  function openSheet() {
-    sheet.className = 'sheet show';
+  // 面板可以叠（关于 / 已存），用一个栈记住顺序，返回键只关最上面那层
+  var openSheets = [];
+  function openSheet(el) {
+    if (el.className.indexOf('show') >= 0) return;
+    el.className = 'sheet show';
+    openSheets.push(el);
     // 让物理返回键先关掉这一层，而不是直接退出应用
     try { history.pushState({ sheet: 1 }, ''); } catch (e) {}
   }
-  function closeSheet(fromPop) {
-    sheet.className = 'sheet';
+  function closeSheet(el, fromPop) {
+    el.className = 'sheet';
+    var i = openSheets.indexOf(el);
+    if (i >= 0) openSheets.splice(i, 1);
     if (!fromPop) {
       try { if (history.state && history.state.sheet) history.back(); } catch (e) {}
     }
   }
-  btnAbout.onclick = openSheet;
-  btnClose.onclick = function () { closeSheet(false); };
-  sheet.onclick = function (e) { if (e.target === sheet) closeSheet(false); };
+  btnAbout.onclick = function () { openSheet(sheet); };
+  btnClose.onclick = function () { closeSheet(sheet, false); };
+  sheet.onclick = function (e) { if (e.target === sheet) closeSheet(sheet, false); };
   window.addEventListener('popstate', function () {
-    if (sheet.className.indexOf('show') >= 0) closeSheet(true);
+    var top = openSheets[openSheets.length - 1];
+    if (top) closeSheet(top, true);
   });
+
+  // ---------------- 保留录音 ----------------
+  var wavOn = false;
+  try { wavOn = localStorage.getItem('yz_keepwav') === '1'; } catch (e) { wavOn = false; }
+  function syncWav() {
+    optWav.checked = wavOn;
+    optWavWrap.className = 'opt' + (wavOn ? ' on' : '');
+    try { if (window.Native) window.Native.setKeepWav(wavOn); } catch (e) {}
+  }
+  optWav.onchange = function () {
+    wavOn = !!optWav.checked;
+    try { localStorage.setItem('yz_keepwav', wavOn ? '1' : '0'); } catch (e) {}
+    syncWav();
+    toast(wavOn
+      ? '下次录音会同时存一份 wav 到「下载/言札/录音」'
+      : '之后的录音只转文字，不再留音频');
+  };
+  syncWav();
+
+  // ---------------- 已存内容 ----------------
+  var savedItems = [], allDelArm = 0;
+
+  function fmtSize(n) {
+    n = n || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(0) + ' KB';
+    return (n / 1048576).toFixed(1) + ' MB';
+  }
+  function fmtTime(ms) {
+    if (!ms) return '';
+    var d = new Date(ms), now = new Date();
+    var p = function (x) { return (x < 10 ? '0' : '') + x; };
+    var hm = p(d.getHours()) + ':' + p(d.getMinutes());
+    if (d.toDateString() === now.toDateString()) return '今天 ' + hm;
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hm;
+  }
+
+  function renderSaved() {
+    savedList.innerHTML = '';
+    if (!savedItems.length) {
+      var e = document.createElement('div');
+      e.className = 'empty';
+      e.textContent = '还没有存下来的文件';
+      var tip = document.createElement('div');
+      tip.style.cssText = 'font-size:12px;margin-top:6px;color:#8A93A3';
+      tip.textContent = '转写超过 100 字会自动存一份；开着「保留录音」时音频也在这里';
+      e.appendChild(tip);
+      savedList.appendChild(e);
+      btnAllDel.disabled = true;
+      return;
+    }
+    btnAllDel.disabled = false;
+    btnAllDel.textContent = '全部清空';
+    for (var i = 0; i < savedItems.length; i++) {
+      (function (it) {
+        var row = document.createElement('div');
+        row.className = 'sitem';
+        var info = document.createElement('div');
+        info.className = 'sinfo';
+        var nm = document.createElement('div');
+        nm.className = 'sname';
+        nm.textContent = it.name || '未命名';
+        var mt = document.createElement('div');
+        mt.className = 'smeta';
+        mt.textContent = (it.kind === 'wav' ? '录音' : '文字') + ' · '
+          + fmtSize(it.size) + (it.time ? ' · ' + fmtTime(it.time) : '');
+        info.appendChild(nm);
+        info.appendChild(mt);
+        var del = document.createElement('button');
+        del.className = 'sdel';
+        del.textContent = '删除';
+        del.onclick = function () { removeOne(it, del); };
+        row.appendChild(info);
+        row.appendChild(del);
+        savedList.appendChild(row);
+      })(savedItems[i]);
+    }
+  }
+
+  function loadSaved() {
+    savedItems = [];
+    try {
+      var raw = window.Native ? window.Native.savedList() : '[]';
+      var arr = JSON.parse(raw || '[]');
+      if (arr && arr.length) savedItems = arr;
+    } catch (e) { savedItems = []; }
+    renderSaved();
+  }
+
+  function removeOne(it, btn) {
+    if (btn) btn.disabled = true;
+    var ok = false;
+    try { ok = window.Native ? window.Native.removeSaved(it.id) : false; } catch (e) { ok = false; }
+    if (ok) {
+      toast('已删除「' + (it.name || '文件') + '」');
+      loadSaved();
+    } else {
+      if (btn) btn.disabled = false;
+      toast('删不掉，可能要在文件管理器里删');
+    }
+  }
+
+  btnSaved.onclick = function () {
+    loadSaved();
+    openSheet(sheetSaved);
+  };
+  btnSavedClose.onclick = function () { closeSheet(sheetSaved, false); };
+  sheetSaved.onclick = function (e) { if (e.target === sheetSaved) closeSheet(sheetSaved, false); };
+
+  btnAllDel.onclick = function () {
+    // 清空不可恢复，超过 3 秒没有第二次点击就收回
+    if (Date.now() - allDelArm > 3000) {
+      allDelArm = Date.now();
+      btnAllDel.textContent = '再点一次确认清空';
+      setTimeout(function () {
+        if (Date.now() - allDelArm >= 2900) btnAllDel.textContent = '全部清空';
+      }, 3000);
+      return;
+    }
+    allDelArm = 0;
+    var n = 0;
+    try { n = window.Native ? window.Native.removeAllSaved() : 0; } catch (e) { n = 0; }
+    toast(n > 0 ? ('已清空 ' + n + ' 个文件') : '没有删掉任何文件');
+    loadSaved();
+  };
+
+  // 结果页的「删掉存的文件」：只删本次转写刚存的那份
+  btnDrop.onclick = function () {
+    var ok = false;
+    try { ok = window.Native ? window.Native.removeLastSaved() : false; } catch (e) { ok = false; }
+    if (ok) {
+      btnDrop.className = 'dropbtn';
+      toast('这次存的文字文件已删除');
+    } else {
+      toast('没找到这次存的文件，去「已存」里看看');
+    }
+  };
 
   // 引擎状态兜底轮询：万一回调发生在页面绑定之前
   var tries = 0;

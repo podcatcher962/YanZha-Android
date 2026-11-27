@@ -72,6 +72,16 @@ public class MainActivity extends Activity {
     /** 等用户在保存对话框里选位置时，先把要写入的内容存在这里 */
     private String pendingSave = null;
 
+    /** 用户开着「保留录音」：这次录音边录边写成 wav，转写完一起留档 */
+    private volatile boolean keepWav = false;
+    private WavSink wavSink = null;
+    /** 本次自动存稿对应的 content uri / 绝对路径，用来「删除这份存稿」 */
+    private String lastTxtUri = "";
+    /** 本次存下来的录音文件名（没存就是空） */
+    private String lastWavName = "";
+    /** 用户点过取消：录音不保留（半截录音留着只会让人困惑） */
+    private volatile boolean dropWav = false;
+
     private WebView web;
     private OfflineRecognizer recognizer;
     /** 标点模型；加载失败不影响识别，退化为无标点原文。 */
@@ -277,9 +287,24 @@ public class MainActivity extends Activity {
         pcmLen = 0;
         energy = 0;
         if (pcm.length < SR * 60) pcm = new float[SR * 60];
+        dropWav = false;
+        lastWavName = "";
+        // 「保留录音」开着才落地，默认不留：16k 单声道 10 分钟约 19 MB
+        if (keepWav) {
+            try {
+                wavSink = new WavSink(getCacheDir());
+            } catch (Throwable e) {
+                wavSink = null;
+                Log.w(TAG, "wav sink open failed, keep memory only", e);
+                emit("onError", q("录音暂时存不下来，这次只转文字"));
+            }
+        } else {
+            wavSink = null;
+        }
         recording = true;
         startAt = System.currentTimeMillis();
         final AudioRecord ar = audioRecord;
+        final WavSink sink = wavSink;
 
         recThread = new Thread(new Runnable() {
             public void run() {
@@ -289,6 +314,7 @@ public class MainActivity extends Activity {
                 while (recording) {
                     int n = ar.read(tmp, 0, tmp.length);
                     if (n <= 0) continue;
+                    if (sink != null) sink.write(tmp, 0, n);
                     ensure(pcmLen + n);
                     int peak = 0;
                     for (int i = 0; i < n; i++) {
@@ -343,6 +369,25 @@ public class MainActivity extends Activity {
             }
             recThread = null;
         }
+        // 录完了才回填 wav 头（录制中长度未知）
+        if (wavSink != null) {
+            try {
+                wavSink.finish(SR);
+            } catch (Throwable e) {
+                Log.w(TAG, "wav finish failed", e);
+            }
+        }
+    }
+
+    /** 丢掉这次没用的临时录音（取消、没听到声音、太短） */
+    private void dropWav() {
+        if (wavSink != null) {
+            try {
+                wavSink.discard();
+            } catch (Throwable ignore) {
+            }
+            wavSink = null;
+        }
     }
 
     /** UI 线程调用：停止录音并后台识别 */
@@ -353,12 +398,14 @@ public class MainActivity extends Activity {
         final double sec = Math.round(n * 10.0 / SR) / 10.0;
         // 太短或全程近乎无声：不送模型。否则模型会在静音上编出一段假文字。
         if (n < SR / 3 || rms < 0.003) {
+            dropWav();
             emit("onResult", "{\"text\":\"\",\"ms\":0,\"audio\":" + sec + ",\"quiet\":true}");
             emit("onBusy", "0");
             return;
         }
         final float[] data = new float[n];
         System.arraycopy(pcm, 0, data, 0, n);
+        Log.i(TAG, "stop: n=" + n + " sec=" + sec + " rms=" + rms);
         emit("onBusy", "1");
         new Thread(new Runnable() {
             public void run() {
@@ -368,18 +415,25 @@ public class MainActivity extends Activity {
                         emit("onError", q("模型未就绪"));
                         return;
                     }
-                    OfflineStream st = recognizer.createStream();
-                    st.acceptWaveform(data, SR);
-                    recognizer.decode(st);
-                    OfflineRecognizerResult r = recognizer.getResult(st);
-                    st.release();
-                    String text = r.getText();
-                    if (text == null) text = "";
-                    text = text.trim();
+                    // 这个模型单段最多吃 24 秒左右：再长就只吐几个字甚至 0 字。
+                    // 所以录音也按段切，别整段硬塞。
+                    String text = runLong(data, n);
+                    Log.i(TAG, "asr done: cost=" + (System.currentTimeMillis() - t0)
+                            + "ms len=" + text.length()
+                            + " head=" + (text.length() > 30 ? text.substring(0, 30) : text));
                     if (!text.isEmpty()) text = punctuate(text);
                     long cost = System.currentTimeMillis() - t0;
+                    // 录音这条路以前不落盘，装新版或被杀进程转好的字就没了，和文件转写对齐
+                    String saved = null;
+                    if (!text.isEmpty() && text.length() >= AUTOSAVE_MIN_CHARS) {
+                        saved = autoSave(text);
+                    }
+                    String wav = text.isEmpty() ? null : saveWav();
                     String js = "{\"text\":" + q(text)
-                            + ",\"ms\":" + cost + ",\"audio\":" + sec + "}";
+                            + ",\"ms\":" + cost + ",\"audio\":" + sec
+                            + (saved == null ? "" : ",\"saved\":" + q(saved))
+                            + (wav == null ? "" : ",\"wav\":" + q(wav))
+                            + "}";
                     emit("onResult", js);
                 } catch (Throwable e) {
                     Log.e(TAG, "decode failed", e);
@@ -554,6 +608,7 @@ public class MainActivity extends Activity {
                 cv.put(MediaStore.Downloads.IS_PENDING, 1);
                 Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
                 if (u == null) return null;
+                lastTxtUri = u.toString();
                 OutputStream os = getContentResolver().openOutputStream(u);
                 if (os == null) return null;
                 try {
@@ -572,7 +627,8 @@ public class MainActivity extends Activity {
                         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                         "言札");
                 if (!dir.exists() && !dir.mkdirs()) return null;
-                FileOutputStream fo = new FileOutputStream(new java.io.File(dir, fname));
+                java.io.File f = new java.io.File(dir, fname);
+                FileOutputStream fo = new FileOutputStream(f);
                 try {
                     fo.write(data);
                 } finally {
@@ -581,6 +637,7 @@ public class MainActivity extends Activity {
                     } catch (Throwable ignore) {
                     }
                 }
+                lastTxtUri = f.getAbsolutePath();
             }
             Log.i(TAG, "autosave ok: " + fname + " (" + data.length + " B)");
             return "下载/言札/" + fname;
@@ -605,14 +662,346 @@ public class MainActivity extends Activity {
         return r.isEmpty() ? "音频" : r;
     }
 
+    // ---------------- 录音存档（用户自己开） ----------------
+
+    /**
+     * 边录边写 wav。先写进 cache 的临时文件（可以 seek，录完回填长度），
+     * 转写成功才拷进「下载/言札/录音/」；取消、没听到声音、太短就删掉临时件。
+     * 格式固定 16 kHz / 单声道 / 16 bit，和识别用的是同一份 PCM，没有二次转码。
+     */
+    private static final class WavSink {
+        private final java.io.File tmp;
+        private java.io.RandomAccessFile raf;
+        private long dataBytes = 0;
+        private boolean done = false;
+
+        WavSink(java.io.File dir) throws Exception {
+            tmp = java.io.File.createTempFile("yz-rec-", ".wav", dir);
+            raf = new java.io.RandomAccessFile(tmp, "rw");
+            raf.write(new byte[44]);            // 头先占位，录完回填
+        }
+
+        synchronized void write(short[] buf, int off, int n) {
+            if (raf == null || done) return;
+            byte[] b = new byte[n * 2];
+            for (int i = 0; i < n; i++) {
+                short v = buf[off + i];
+                b[i * 2] = (byte) (v & 0xff);
+                b[i * 2 + 1] = (byte) ((v >> 8) & 0xff);
+            }
+            try {
+                raf.write(b);
+                dataBytes += b.length;
+            } catch (Throwable e) {
+                // 存不下来也不能影响识别：直接放弃这份录音
+                Log.w(TAG, "wav write failed, give up recording file", e);
+                done = true;
+            }
+        }
+
+        synchronized long bytes() {
+            return dataBytes;
+        }
+
+        synchronized void finish(int sr) throws Exception {
+            if (raf == null || done) {
+                closeQuietly();
+                return;
+            }
+            done = true;
+            byte[] h = header(dataBytes, sr);
+            raf.seek(0);
+            raf.write(h);
+            closeQuietly();
+        }
+
+        synchronized void discard() {
+            done = true;
+            closeQuietly();
+            try {
+                tmp.delete();
+            } catch (Throwable ignore) {
+            }
+        }
+
+        java.io.File file() {
+            return tmp;
+        }
+
+        private void closeQuietly() {
+            if (raf != null) {
+                try {
+                    raf.close();
+                } catch (Throwable ignore) {
+                }
+                raf = null;
+            }
+        }
+
+        /** 标准 44 字节 wav 头 */
+        private static byte[] header(long dataLen, int sr) {
+            byte[] h = new byte[44];
+            putAscii(h, 0, "RIFF");
+            putInt(h, 4, (int) (36 + dataLen));
+            putAscii(h, 8, "WAVE");
+            putAscii(h, 12, "fmt ");
+            putInt(h, 16, 16);          // fmt 块长度
+            putShort(h, 20, 1);         // PCM
+            putShort(h, 22, 1);         // 单声道
+            putInt(h, 24, sr);
+            putInt(h, 28, sr * 2);      // 字节率
+            putShort(h, 32, 2);         // 块对齐
+            putShort(h, 34, 16);        // 位深
+            putAscii(h, 36, "data");
+            putInt(h, 40, (int) dataLen);
+            return h;
+        }
+
+        private static void putAscii(byte[] h, int off, String s) {
+            for (int i = 0; i < s.length(); i++) h[off + i] = (byte) s.charAt(i);
+        }
+
+        private static void putInt(byte[] h, int off, int v) {
+            h[off] = (byte) (v & 0xff);
+            h[off + 1] = (byte) ((v >> 8) & 0xff);
+            h[off + 2] = (byte) ((v >> 16) & 0xff);
+            h[off + 3] = (byte) ((v >> 24) & 0xff);
+        }
+
+        private static void putShort(byte[] h, int off, int v) {
+            h[off] = (byte) (v & 0xff);
+            h[off + 1] = (byte) ((v >> 8) & 0xff);
+        }
+    }
+
+    /**
+     * 把这次的录音存进「下载/言札/录音/」，返回文件名。
+     * 没开「保留录音」、点过取消、内容太短、写不进去，都返回 null。
+     */
+    private String saveWav() {
+        WavSink sink = wavSink;
+        wavSink = null;
+        if (sink == null) return null;
+        if (dropWav || sink.bytes() < SR / 2) {         // 不到半秒没有留的意义
+            sink.discard();
+            return null;
+        }
+        java.io.File src = sink.file();
+        try {
+            String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss",
+                    java.util.Locale.CHINA).format(new java.util.Date());
+            String fname = "录音-" + stamp + ".wav";
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Downloads.DISPLAY_NAME, fname);
+                cv.put(MediaStore.Downloads.MIME_TYPE, "audio/wav");
+                cv.put(MediaStore.Downloads.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS + "/言札/录音");
+                cv.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (u == null) throw new Exception("无法建立文件");
+                OutputStream os = getContentResolver().openOutputStream(u);
+                if (os == null) throw new Exception("无法写入");
+                try {
+                    copyFile(src, os);
+                } finally {
+                    try {
+                        os.close();
+                    } catch (Throwable ignore) {
+                    }
+                }
+                cv.clear();
+                cv.put(MediaStore.Downloads.IS_PENDING, 0);
+                getContentResolver().update(u, cv, null, null);
+            } else {
+                java.io.File dir = new java.io.File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "言札/录音");
+                if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法建立目录");
+                FileOutputStream fo = new FileOutputStream(new java.io.File(dir, fname));
+                try {
+                    copyFile(src, fo);
+                } finally {
+                    try {
+                        fo.close();
+                    } catch (Throwable ignore) {
+                    }
+                }
+            }
+            lastWavName = fname;
+            Log.i(TAG, "wav saved: " + fname + " (" + sink.bytes() + " B)");
+            return fname;
+        } catch (Throwable e) {
+            Log.w(TAG, "wav save failed", e);
+            return null;
+        } finally {
+            try {
+                src.delete();
+            } catch (Throwable ignore) {
+            }
+        }
+    }
+
+    private static void copyFile(java.io.File src, java.io.OutputStream os) throws Exception {
+        java.io.FileInputStream in = new java.io.FileInputStream(src);
+        try {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+        } finally {
+            try {
+                in.close();
+            } catch (Throwable ignore) {
+            }
+        }
+    }
+
+    /** 「下载/言札/」下的文件清单（txt 与录音），给「已存内容」面板用 */
+    private String savedListJson() {
+        StringBuilder sb = new StringBuilder("[");
+        boolean first = true;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                String[] proj = {
+                        MediaStore.Downloads._ID,
+                        MediaStore.Downloads.DISPLAY_NAME,
+                        MediaStore.Downloads.SIZE,
+                        MediaStore.Downloads.DATE_MODIFIED,
+                        MediaStore.Downloads.RELATIVE_PATH,
+                };
+                android.database.Cursor c = getContentResolver().query(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
+                        MediaStore.Downloads.RELATIVE_PATH + " LIKE ?",
+                        new String[]{"Download/言札/%"},
+                        MediaStore.Downloads.DATE_MODIFIED + " DESC");
+                if (c != null) {
+                    try {
+                        while (c.moveToNext()) {
+                            String name = c.getString(1);
+                            // 媒体库会把「录音」这个子目录本身也登记成一条（size、mime 都是空），
+                            // 不过滤的话面板上会多一条 0 B 的假文件，点了还可能删到目录。
+                            if (name == null || name.indexOf('.') < 0) continue;
+                            if (c.isNull(2)) continue;
+                            long size = c.getLong(2);
+                            if (size <= 0) continue;
+                            long sec = c.getLong(3);
+                            String rel = c.getString(4);
+                            String id = android.content.ContentUris.withAppendedId(
+                                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)).toString();
+                            first = appendSaved(sb, first, name, id, size, sec * 1000L, rel);
+                        }
+                    } finally {
+                        c.close();
+                    }
+                }
+            } else {
+                // 安卓 9 及以下：直接列目录
+                java.io.File base = new java.io.File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "言札");
+                java.io.File[] dirs = {base, new java.io.File(base, "录音")};
+                for (java.io.File d : dirs) {
+                    java.io.File[] fs = d.listFiles();
+                    if (fs == null) continue;
+                    java.util.Arrays.sort(fs, new java.util.Comparator<java.io.File>() {
+                        public int compare(java.io.File a, java.io.File b) {
+                            return Long.compare(b.lastModified(), a.lastModified());
+                        }
+                    });
+                    for (java.io.File f : fs) {
+                        if (f.isDirectory()) continue;
+                        String rel = d.getName().equals("录音")
+                                ? "Download/言札/录音/" : "Download/言札/";
+                        first = appendSaved(sb, first, f.getName(), f.getAbsolutePath(),
+                                f.length(), f.lastModified(), rel);
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "list saved failed", e);
+        }
+        return sb.append("]").toString();
+    }
+
+    private boolean appendSaved(StringBuilder sb, boolean first, String name, String id,
+                               long size, long time, String rel) {
+        if (!first) sb.append(',');
+        String kind = (rel != null && rel.indexOf("录音") >= 0) ? "wav" : "txt";
+        sb.append("{\"name\":").append(q(name))
+                .append(",\"id\":").append(q(id))
+                .append(",\"size\":").append(size)
+                .append(",\"time\":").append(time)
+                .append(",\"kind\":").append(q(kind))
+                .append('}');
+        return false;
+    }
+
+    /** 删一条：id 是 content uri 或绝对路径 */
+    private boolean deleteSaved(String id) {
+        if (id == null || id.isEmpty()) return false;
+        try {
+            if (id.startsWith("content://")) {
+                // 只删真实文件：目录条目（size 为空）一律不碰
+                try {
+                    android.database.Cursor c = getContentResolver().query(Uri.parse(id),
+                            new String[]{MediaStore.Downloads.SIZE}, null, null, null);
+                    if (c != null) {
+                        try {
+                            if (c.moveToFirst() && c.isNull(0)) return false;
+                        } finally {
+                            c.close();
+                        }
+                    }
+                } catch (Throwable ignore) {
+                }
+                return getContentResolver().delete(Uri.parse(id), null, null) > 0;
+            }
+            return new java.io.File(id).delete();
+        } catch (Throwable e) {
+            Log.w(TAG, "delete saved failed: " + id, e);
+            return false;
+        }
+    }
+
+    /** 清空「下载/言札/」下所有文件，返回删掉的条数 */
+    private int clearSaved() {
+        int n = 0;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                n = getContentResolver().delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        MediaStore.Downloads.RELATIVE_PATH + " LIKE ? AND "
+                                + MediaStore.Downloads.SIZE + " > 0",
+                        new String[]{"Download/言札/%"});
+            } else {
+                java.io.File base = new java.io.File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "言札");
+                java.io.File[] dirs = {base, new java.io.File(base, "录音")};
+                for (java.io.File d : dirs) {
+                    java.io.File[] fs = d.listFiles();
+                    if (fs == null) continue;
+                    for (java.io.File f : fs) {
+                        if (!f.isDirectory() && f.delete()) n++;
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "clear saved failed", e);
+        }
+        lastTxtUri = "";
+        lastWavName = "";
+        return n;
+    }
+
     /**
      * 用系统解码器把任意音频/视频解成 16k 单声道，边解边识别。
      * 累积缓冲只留尾部几十秒，所以一小时的录音也只占几 MB 内存。
      */
-    /** 每段的目标准长度（秒）；切点会在 22~34 秒间找静音处 */
-    private static final int SEG_SEC = 36;
+    /** 每段的目标准长度（秒）。模型单段只能吃约 24 秒，超了直接丢字，
+     *  所以切点放在 12~18 秒之间找静音处（和录音路径同一套参数）。 */
+    private static final int SEG_SEC = 18;
     /** 段缓冲上限（秒） */
-    private static final int SEG_MAX_SEC = 40;
+    private static final int SEG_MAX_SEC = 20;
 
     // 全程复用的缓冲。之前每个解码输出都 new 一个 float[]，
     // 一小时的文件要申请十几万次，低内存机器上 GC 一停就是几十毫秒，
@@ -777,7 +1166,7 @@ public class MainActivity extends Activity {
                 + " ch=" + srcCh);
     }
 
-    /** 识别线程：从环形缓冲里凑够 36 秒就切一段送模型 */
+    /** 识别线程：从环形缓冲里凑够 18 秒就切一段送模型 */
     private void asrLoop(PcmRing pipe, int totalSec, long t0) {
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT);
@@ -936,6 +1325,53 @@ public class MainActivity extends Activity {
     }
 
     /** 识别一段：先做段内峰值归一（手机录的文件常常偏小声），再送模型 */
+    /** 录音单段上限（秒）。实测模型 24 秒内正常，26 秒起明显丢字，30 秒以上归零 */
+    private static final int REC_SEG = 18;
+    /** 找切点的时间窗（秒）：段尾落在这一段里挑最安静的位置切 */
+    private static final int REC_CUT_FROM = 12;
+    private static final int REC_CUT_TO = 18;
+
+    /** 把整段录音切成 <=18 秒的段，逐段识别再拼起来 */
+    private String runLong(float[] data, int n) {
+        StringBuilder sb = new StringBuilder();
+        int pos = 0;
+        while (pos < n) {
+            int cut;
+            if (n - pos <= SR * REC_CUT_TO) {
+                cut = n;
+            } else {
+                int c = findCutLocal(data, pos, n);
+                cut = (c > pos + SR * REC_CUT_FROM && c < n) ? c : pos + SR * REC_SEG;
+                if (cut > n) cut = n;
+            }
+            String t = runOne(slice(data, pos, cut));
+            if (t != null && !t.isEmpty()) {
+                if (sb.length() > 0) sb.append(" ");
+                sb.append(t);
+            }
+            pos = cut;
+        }
+        return sb.toString().trim();
+    }
+
+    /** 在 [pos+12s, pos+18s] 里找能量最低的 100ms 窗口，尽量别把一个字切开 */
+    private int findCutLocal(float[] b, int pos, int n) {
+        int win = SR / 10;
+        int from = pos + SR * REC_CUT_FROM;
+        int to = Math.min(n - win, pos + SR * REC_CUT_TO);
+        int best = -1;
+        double bestE = Double.MAX_VALUE;
+        for (int p = from; p + win <= to; p += win / 2) {
+            double e = 0;
+            for (int i = p; i < p + win; i++) e += b[i] * b[i];
+            if (e < bestE) {
+                bestE = e;
+                best = p + win / 2;
+            }
+        }
+        return best;
+    }
+
     private String runOne(float[] seg) {
         float peak = 0;
         for (int i = 0; i < seg.length; i++) {
@@ -966,8 +1402,8 @@ public class MainActivity extends Activity {
     /** 在 22~34 秒之间找能量最低的 100ms 窗口切，尽量不切断字 */
     private int findCut(float[] b, int len) {
         int win = SR / 10;
-        int from = SR * 22;
-        int to = Math.min(len - win, SR * 34);
+        int from = SR * 12;
+        int to = Math.min(len - win, SR * 18);
         int best = -1;
         double bestE = Double.MAX_VALUE;
         for (int p = from; p + win <= to; p += win / 2) {
@@ -978,7 +1414,7 @@ public class MainActivity extends Activity {
                 best = p + win / 2;
             }
         }
-        return best > 0 ? best : SR * 30;
+        return best > 0 ? best : SR * 15;
     }
 
     /** 解码输出 → 单声道 float，写进 monoBuf，返回样本数 */
@@ -1089,9 +1525,13 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void cancelRecord() {
-            recording = false;
-            pcmLen = 0;
-            emit("onBusy", "0");
+            ui.post(new Runnable() {
+                public void run() {
+                    stopRec();
+                    dropWav();
+                    emit("onBusy", "0");
+                }
+            });
         }
 
         /** 转写文件途中取消：已转出的部分保留 */
@@ -1132,6 +1572,51 @@ public class MainActivity extends Activity {
             ui.post(new Runnable() {
                 public void run() { openSave(text); }
             });
+        }
+
+        /** 界面上「保留录音」开关：只影响之后开始的录音 */
+        @JavascriptInterface
+        public void setKeepWav(boolean on) {
+            keepWav = on;
+        }
+
+        @JavascriptInterface
+        public boolean keepWavOn() {
+            return keepWav;
+        }
+
+        /** 「下载/言札/」下的文件清单，JSON 数组字符串 */
+        @JavascriptInterface
+        public String savedList() {
+            return savedListJson();
+        }
+
+        @JavascriptInterface
+        public boolean removeSaved(String id) {
+            return deleteSaved(id);
+        }
+
+        @JavascriptInterface
+        public int removeAllSaved() {
+            return clearSaved();
+        }
+
+        /** 删掉本次刚存的那份 txt（结果页的「删除这份存稿」） */
+        @JavascriptInterface
+        public boolean removeLastSaved() {
+            String id = lastTxtUri;
+            if (id == null || id.isEmpty()) return false;
+            boolean ok = deleteSaved(id);
+            if (ok) lastTxtUri = "";
+            return ok;
+        }
+
+        /** 有没有本次存下来的文件，前端用来决定要不要显示删除按钮 */
+        @JavascriptInterface
+        public String lastSaved() {
+            String txt = (lastTxtUri == null || lastTxtUri.isEmpty()) ? "" : "txt";
+            String wav = (lastWavName == null || lastWavName.isEmpty()) ? "" : lastWavName;
+            return "{\"txt\":\"" + txt + "\",\"wav\":" + q(wav) + "}";
         }
     }
 
@@ -1186,8 +1671,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (recording) {
-            recording = false;
-            emit("onBusy", "0");
+            // 按返回键打断录音：和点「停止」走同一条路，否则按钮会卡在「停止」上
+            doStop();
             return;
         }
         if (web != null && web.canGoBack()) {
